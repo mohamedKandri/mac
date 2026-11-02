@@ -22,6 +22,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Helper projects have their own project files: their .cs files are not part of MacShell. -->
+    <Compile Remove="tools\**" />
     <!-- WMI, for the island's brightness slider (Native/Brightness): the laptop panel's brightness has no Win32 API. -->
     <PackageReference Include="System.Management" Version="8.0.0" />
   </ItemGroup>
