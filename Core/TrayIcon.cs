@@ -5,7 +5,7 @@ using MacShell.Native;
 
 namespace MacShell.Core;
 
-// The tray icon and its menu: Reload config, Start with Windows, Quit.
+// The tray icon and its menu: Settings, Reload config, Start with Windows, Quit.
 // The menu is a normal WPF ContextMenu, so later it can be styled like the rest of the bar.
 internal sealed class TrayIcon : IDisposable
 {
@@ -15,10 +15,14 @@ internal sealed class TrayIcon : IDisposable
 
     // C# events are like Kotlin callbacks/listeners: App subscribes with `+=`.
     public event Action? ReloadRequested;
+    public event Action? SettingsRequested;
     public event Action? QuitRequested;
 
     public TrayIcon()
     {
+        var settings = new MenuItem { Header = "Settings…" };
+        settings.Click += (_, _) => SettingsRequested?.Invoke();
+
         var reload = new MenuItem { Header = "Reload config" };
         reload.Click += (_, _) => ReloadRequested?.Invoke();
 
@@ -31,7 +35,7 @@ internal sealed class TrayIcon : IDisposable
         _menu = new ContextMenu
         {
             Placement = PlacementMode.MousePoint,
-            Items = { reload, _startWithWindows, new Separator(), quit },
+            Items = { settings, reload, _startWithWindows, new Separator(), quit },
         };
         _menu.Opened += (_, _) => NotifyIcon.Activate(_menu);
 

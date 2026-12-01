@@ -37,6 +37,12 @@
 
             <!-- MacShell's own menu (also in the tray, which is hidden along with the taskbar). No confirmation needed. -->
             <Border Height="1" Margin="6,4" Background="{DynamicResource Theme.Hairline}" />
+            <Button Style="{StaticResource Shell.MenuItem}" Click="OnSettings">
+                <StackPanel Orientation="Horizontal">
+                    <t:LineIcon Data="{StaticResource Icon.Settings}" Margin="0,0,10,0" />
+                    <TextBlock Text="Settings…" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
             <Button Style="{StaticResource Shell.MenuItem}" Click="OnReload">
                 <StackPanel Orientation="Horizontal">
                     <t:LineIcon Data="{StaticResource Icon.Reload}" Margin="0,0,10,0" />

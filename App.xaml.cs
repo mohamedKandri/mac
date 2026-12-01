@@ -60,11 +60,13 @@ public partial class App : Application
         config.Start();
 
         // Same actions for the logo menu (the tray is hidden along with the taskbar).
-        var commands = new AppCommands(Reload, () => Shutdown(), change =>
+        AppCommands commands = null!;   // the settings action below needs the finished object itself
+        commands = new AppCommands(Reload, () => Shutdown(), change =>
         {
             if (ConfigEditor.UpdatePinned(config.FilePath, config.Current.Dock.Pinned, change) is string error)
                 tray.Notify("Couldn't change the dock", error, warning: true);
-        });
+        }, () => MacShell.Bar.SettingsWindow.ShowOrActivate(config, commands));
+        tray.SettingsRequested += commands.OpenSettings;
 
         // Theme resources must exist before any window is built, since XAML looks them up on load.
         _theme = new ThemeManager(config.Current);
@@ -133,6 +135,7 @@ public partial class App : Application
                 "dock-windows" => () => bars.Dock?.OpenFirstWindowList(),
                 "notch" => () => bars.Notch?.OpenFirstPopup(),
                 "island" => () => bars.Island?.Expand(pin: true),
+                "settings" => commands.OpenSettings,
                 "island-home" => () => bars.Island?.OpenPageForTest(0),
                 "island-focus" => () => bars.Island?.StartFocusForTest(),
                 "island-claude" => () => bars.Island?.OpenPageForTest(1),

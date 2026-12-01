@@ -13,6 +13,7 @@
     <StreamGeometry x:Key="Icon.Power">M12,3 V12 M6.3,6.8 A8,8 0 1 0 17.7,6.8</StreamGeometry>
 
     <!-- MacShell's own items in the logo menu -->
+    <StreamGeometry x:Key="Icon.Settings">M4,6 H20 M4,12 H20 M4,18 H20 M9,4 V8 M15,10 V14 M7,16 V20</StreamGeometry>
     <StreamGeometry x:Key="Icon.Reload">M20,12 A8,8 0 1 1 12,4 H16 M13,1 L16,4 L13,7</StreamGeometry>
     <StreamGeometry x:Key="Icon.Check">M5,12 L10,17 L19,7</StreamGeometry>
     <StreamGeometry x:Key="Icon.Quit">M10,4 H5 V20 H10 M15,8 L19,12 L15,16 M19,12 H9</StreamGeometry>

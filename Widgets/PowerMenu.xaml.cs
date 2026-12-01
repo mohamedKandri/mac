@@ -27,6 +27,12 @@ public partial class PowerMenu : PopupWindow
 
     // ---------------- MacShell's own items ----------------
 
+    private void OnSettings(object sender, RoutedEventArgs e)
+    {
+        SafeClose();
+        _context.Commands.OpenSettings();
+    }
+
     private void OnReload(object sender, RoutedEventArgs e)
     {
         SafeClose();
