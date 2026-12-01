@@ -86,7 +86,7 @@ internal sealed class Taskbar : IDisposable
     private readonly int _ownerThread = Environment.CurrentManagedThreadId;
 
     // The main taskbar plus one per extra monitor.
-    private static List<IntPtr> TaskbarWindows()
+    public static List<IntPtr> TaskbarWindows()
     {
         var list = new List<IntPtr>();
         Win32.EnumWindows((hwnd, _) =>

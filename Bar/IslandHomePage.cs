@@ -11,25 +11,31 @@ using MacShell.Themes;
 
 namespace MacShell.Bar;
 
-// Island page "Home": three tiles side by side (Music, Focus timer, Weather). Each tile glows from the bottom in
-// its own color while something is happening there: the album's color while music plays, purple while the focus
-// timer runs, the sky's color for the weather. When the timer ends its tile turns green ("Done") and fades back.
+// Island page "Home": three tiles side by side (Claude Code, Music, Focus timer). Each tile glows from the bottom in
+// its own color while something is happening there: orange while Claude works, blue when it finished and you haven't
+// looked yet, green once you have; the album's color while music plays; purple while the focus timer runs.
 //
 // CPU rule (the island is a layered window: every visual change redraws it, ~40 ms in software rendering):
 // the glow is a static gradient that changes only when the state changes, with one short fade (300 ms) at that
-// moment. Nothing pulses or loops. The timer's seconds tick only while this page shows; the closed pill shows
+// moment. Nothing pulses or loops. The seconds (timer, Claude) tick only while this page shows; the closed pill shows
 // whole minutes, so it redraws once a minute.
 internal sealed class IslandHomePage : IslandPage
 {
-    private const double TileWidth = 132, TileHeight = 112, Gap = 10, Corner = 18, CardWidth = 460;
+    private const double TileWidth = 132, TileHeight = 112, Gap = 10, Corner = 18;
     private static readonly Color Base = Color.FromRgb(0x1C, 0x1C, 0x1F);
+    // Glow colors are dark enough for white text on top (4.5:1); the album's color is darkened to match (Dominant).
     private static readonly Color FocusGlow = Color.FromRgb(0x8E, 0x5B, 0xFF);
-    private static readonly Color DoneGlow = Color.FromRgb(0x34, 0xC7, 0x59);
-    private static readonly Color SunGlow = Color.FromRgb(0xFF, 0x9F, 0x0A);
-    private static readonly Color RainGlow = Color.FromRgb(0x2F, 0x7B, 0xFF);
+    private static readonly Color DoneGlow = Color.FromRgb(0x2A, 0x8F, 0x47);
     private static readonly Color GreyGlow = Color.FromRgb(0x8A, 0x93, 0xA6);
-    private static readonly Color NoArtGlow = Color.FromRgb(0xFF, 0x6B, 0x8B);   // the island's placeholder pink
-    private static readonly SolidColorBrush Green = Frozen.Brush(DoneGlow);
+    private static readonly Color NoArtGlow = Color.FromRgb(0xC2, 0x3A, 0x4A);
+    internal static readonly Color WorkingGlow = Color.FromRgb(0xC8, 0x60, 0x2F);
+    internal static readonly Color FinishedGlow = Color.FromRgb(0x2F, 0x6F, 0xD6);
+    internal static readonly Color SeenGlow = DoneGlow;
+    private static readonly SolidColorBrush Green = Frozen.Brush(Color.FromRgb(0x34, 0xC7, 0x59));
+    private static readonly SolidColorBrush LitLabel = Frozen.Brush(Color.FromRgb(0xF2, 0xF2, 0xF5));
+    private static readonly SolidColorBrush RingTrack = Frozen.Brush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF));
+    internal static readonly Geometry ClaudeIcon = Frozen.Geometry("M12,3 V21 M4.2,7.5 L19.8,16.5 M19.8,7.5 L4.2,16.5");
+    private static readonly Geometry CheckIcon = Frozen.Geometry("M5,12.5 L9.5,17 L19,7.5");
     private static readonly Geometry PlayIcon = Frozen.Geometry("M7,4 L20,12 L7,20 Z");
     private static readonly Geometry PauseIcon = Frozen.Geometry("M6,4 H10 V20 H6 Z M14,4 H18 V20 H14 Z");
     private static readonly Geometry StopIcon = Frozen.Geometry("M6,6 H18 V18 H6 Z");
@@ -37,54 +43,72 @@ internal sealed class IslandHomePage : IslandPage
     private static readonly TimeSpan DefaultFocus = TimeSpan.FromMinutes(25);
     private static readonly TimeSpan DoneShownFor = TimeSpan.FromSeconds(8);
 
-    private readonly Grid _root = new() { Width = CardWidth - 44 };   // inside the card's 22 px side margins
-    private readonly IslandWeatherPage _weather;
+    private readonly Grid _root = new() { Width = PageWidth };
+    private readonly ClaudeStatus _claude;
     private readonly Action _togglePlayPause;
 
-    // One tile = a base border + a glow layer (its Opacity is what fades) + the content.
-    private sealed record GlowTile(Border Glow, Border Frame);
-    private readonly GlowTile _music, _focus, _sky;
+    // One tile = a base border + a glow layer (its Opacity is what fades) + the content. The label and the line
+    // under the value turn from grey to near-white on a lit tile, to stay readable over the glow.
+    private sealed record GlowTile(Border Glow, Border Frame, TextBlock Label, TextBlock Line);
+    private readonly GlowTile _claudeTile, _music, _focus;
 
-    private readonly Border _musicArt = new() { Width = 38, Height = 38, CornerRadius = new CornerRadius(9) };
-    private readonly TextBlock _musicTitle, _musicArtist, _musicIdle;
+    private readonly TextBlock _claudeValue, _claudeLine;
+    private readonly Ellipse _claudeRing = RingEllipse(Brushes.White, 30);   // smaller: "Claude Code" needs the room
+    private readonly Border _claudeBadge = new() { Width = 20, Height = 20, CornerRadius = new CornerRadius(10) };
+    private readonly Path _claudeGlyph = new() { Stroke = Brushes.White, StrokeThickness = 2.6, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
+    private readonly DispatcherTimer _claudeTick = new() { Interval = TimeSpan.FromSeconds(1) };
+
+    private readonly Border _musicArt = new() { Width = 32, Height = 32, CornerRadius = new CornerRadius(8) };
+    private readonly TextBlock _musicTitle, _musicArtist;
     private readonly Path _musicPlayIcon = new() { Fill = Brushes.Black, Data = PlayIcon };
-    private readonly FrameworkElement _musicPlaying;
+    private readonly FrameworkElement _musicButton;
     private string _artKey = "";
     private Color _musicColor = GreyGlow;
 
     private readonly TextBlock _focusTime, _focusStatus;
     private readonly Path _focusGlyph = new() { Fill = Brushes.Black, Data = PlayIcon };
-    private readonly Ellipse _focusRing = new() { Width = 34, Height = 34, StrokeThickness = 2.5, Stroke = Brushes.White, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new RotateTransform(-90) };
+    private readonly Ellipse _focusRing = RingEllipse(Brushes.White);
     private readonly DispatcherTimer _focusTick = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer _doneTimer = new();
     private DateTime _focusEndsAt;
     private TimeSpan _focusLength = DefaultFocus;
     private bool _focusRunning, _focusDone, _shown;
 
-    private readonly TextBlock _skyTemp, _skyText;
-    private readonly ContentControl _skyIcon = new() { HorizontalAlignment = HorizontalAlignment.Right };
-
-    public IslandHomePage(IslandWeatherPage weather, Action togglePlayPause)
+    public IslandHomePage(ClaudeStatus claude, Action togglePlayPause, Action openClaude)
     {
-        _weather = weather;
+        _claude = claude;
         _togglePlayPause = togglePlayPause;
 
-        // Every tile, like the video: a small label top left, something round or square top right, and a big
-        // value with a muted line under it at the bottom.
+        // Every tile: a small label top left, something round or square top right, and a big value with a muted
+        // line under it at the bottom.
 
-        // Music: artwork top right; title + artist at the bottom with a white play/pause button beside them.
-        _musicTitle = Text("", 15, weight: FontWeights.SemiBold);
-        _musicArtist = Text("", 11, Muted);
-        _musicIdle = Text("Nothing playing", 11, Muted);
-        var playButton = RoundButton(_musicPlayIcon, 26, "Play or pause", _togglePlayPause);
-        playButton.VerticalAlignment = VerticalAlignment.Bottom;
-        DockPanel.SetDock(playButton, Dock.Right);
-        _musicPlaying = new DockPanel
+        // Claude Code: a ring that fills by step around the Claude mark; a click opens the Claude page.
+        _claudeValue = Text("0", 26, weight: FontWeights.SemiBold);
+        _claudeLine = Text("jobs today", 11, Muted);
+        _claudeBadge.Child = new Viewbox { Width = 13, Height = 13, Child = new Canvas { Width = 24, Height = 24, Children = { _claudeGlyph } } };
+        var claudeCorner = new Grid
         {
-            Visibility = Visibility.Collapsed,
-            Children = { playButton, new StackPanel { Margin = new Thickness(0, 0, 6, 0), Children = { _musicTitle, _musicArtist } } },
+            Width = 30, Height = 30, Margin = new Thickness(0, -2, -2, 0),
+            Children = { RingEllipse(RingTrack, 30), _claudeRing, _claudeBadge },
         };
-        _music = MakeTile("Music", _musicArt, new Grid { Children = { _musicPlaying, _musicIdle } });
+        _claudeTile = MakeTile("Claude Code", claudeCorner, new StackPanel { Children = { _claudeValue, _claudeLine } }, _claudeLine);
+        _claudeTile.Frame.Cursor = System.Windows.Input.Cursors.Hand;
+        _claudeTile.Frame.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;   // not the island's own click (that would open the lyrics)
+            openClaude();
+        };
+        _claudeTick.Tick += (_, _) => ShowClaudeTime();
+        _claude.Changed += ShowClaude;
+
+        // Music: pause and artwork top right, so the title gets the tile's whole width at the bottom.
+        _musicTitle = Text("—", 26, weight: FontWeights.SemiBold);
+        _musicArtist = Text("Nothing playing", 11, Muted);
+        _musicButton = RoundButton(_musicPlayIcon, 26, "Play or pause", _togglePlayPause);
+        _musicButton.Margin = new Thickness(0, 0, 5, 0);
+        _musicButton.VerticalAlignment = VerticalAlignment.Center;
+        var musicCorner = new StackPanel { Orientation = Orientation.Horizontal, Children = { _musicButton, _musicArt } };
+        _music = MakeTile("Music", musicCorner, new StackPanel { Children = { _musicTitle, _musicArtist } }, _musicArtist);
 
         // Focus: a 25-minute timer. A white start / stop button top right, with a ring around it that empties as
         // time passes. A click anywhere on the tile starts or stops it.
@@ -103,7 +127,7 @@ internal sealed class IslandHomePage : IslandPage
                 },
             },
         };
-        _focus = MakeTile("Focus", focusButton, new StackPanel { Children = { _focusTime, _focusStatus } });
+        _focus = MakeTile("Focus", focusButton, new StackPanel { Children = { _focusTime, _focusStatus } }, _focusStatus);
         _focus.Frame.Cursor = System.Windows.Input.Cursors.Hand;
         _focus.Frame.MouseLeftButtonUp += (_, e) =>
         {
@@ -119,30 +143,23 @@ internal sealed class IslandHomePage : IslandPage
             RaisePillChanged();
         };
 
-        // Weather: the condition icon top right; the temperature with "City · Cloudy" under it.
-        _skyTemp = Text("—", 26, weight: FontWeights.SemiBold);
-        _skyText = Text("", 11, Muted);
-        _sky = MakeTile("Weather", _skyIcon, new StackPanel { Children = { _skyTemp, _skyText } });
-        _weather.PillChanged += ShowWeather;
-
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Children = { _music.Frame, _focus.Frame, _sky.Frame } };
-        _focus.Frame.Margin = new Thickness(Gap, 0, Gap, 0);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Children = { _claudeTile.Frame, _music.Frame, _focus.Frame } };
+        _music.Frame.Margin = new Thickness(Gap, 0, Gap, 0);
         _root.Children.Add(row);
         View = _root;
 
+        ShowClaude();
         ShowFocus();
-        ShowWeather();
         SetMedia(MediaSessions.State.Nothing, null);
     }
 
     public override FrameworkElement View { get; }
-    public override double Width => CardWidth;
-    public override double Height => TileHeight + 4;
+    public override double Height => TileHeight;
 
     public override void Shown()
     {
         _shown = true;
-        ShowWeather();
+        ShowClaude();
         if (_focusRunning) FocusTick();
         SyncTick();
     }
@@ -150,6 +167,7 @@ internal sealed class IslandHomePage : IslandPage
     public override void Hidden()
     {
         _shown = false;
+        _claudeTick.Stop();
         SyncTick();
     }
 
@@ -163,21 +181,79 @@ internal sealed class IslandHomePage : IslandPage
     public void SetMedia(MediaSessions.State m, ImageSource? art)
     {
         bool active = m.Active && !string.IsNullOrEmpty(m.Title);
-        _musicPlaying.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
-        _musicIdle.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
-        _musicTitle.Text = m.Title;
-        _musicArtist.Text = m.Artist;
+        // Idle: a big dash like the other tiles' values. Playing: the title, smaller, across the whole tile.
+        _musicTitle.Text = active ? m.Title : "—";
+        _musicTitle.FontSize = active ? 14 : 26;
+        _musicArtist.Text = active ? m.Artist : "Nothing playing";
+        _musicButton.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         _musicPlayIcon.Data = m.Playing ? PauseIcon : PlayIcon;
         string key = $"{m.App}|{m.Artist}|{m.Title}|{art?.GetHashCode()}";
         if (key != _artKey)
         {
             _artKey = key;
             _musicArt.Background = art is null
-                ? new LinearGradientBrush(NoArtGlow, Color.FromRgb(0x7C, 0x6B, 0xFF), 45)
+                ? new LinearGradientBrush(Color.FromRgb(0xFF, 0x6B, 0x8B), Color.FromRgb(0x7C, 0x6B, 0xFF), 45)
                 : new ImageBrush(art) { Stretch = Stretch.UniformToFill };
             _musicColor = art is BitmapSource b ? Dominant(b) : NoArtGlow;   // once per track
         }
         SetGlow(_music, active && m.Playing ? _musicColor : (Color?)null);
+    }
+
+    // ---------------- Claude Code ----------------
+
+    private void ShowClaude()
+    {
+        var now = _claude.Current;
+        var job = now.Job;
+        bool lit = now.State != ClaudeState.Idle && job is not null;
+        _claudeTick.Stop();
+        switch (now.State)
+        {
+            case ClaudeState.Working when job is not null:
+                _claudeValue.Text = ClaudeStatus.Elapsed(job);
+                _claudeLine.Text = $"{ClaudeStatus.StepNames[Math.Clamp(job.Step, 0, 2)]} · step {Math.Clamp(job.Step, 0, 2) + 1} of 4";
+                SetRing((Math.Clamp(job.Step, 0, 2) + 0.5) / 4);
+                SetBadge(ClaudeIcon, Brushes.White, null);
+                if (_shown) _claudeTick.Start();
+                break;
+            case ClaudeState.Finished or ClaudeState.Seen when job is not null:
+                _claudeValue.Text = "Done";
+                _claudeLine.Text = job.Task.Length > 0 ? job.Task : job.Project;
+                SetRing(1);
+                SetBadge(CheckIcon, Brushes.Black, Brushes.White);
+                break;
+            default:
+                _claudeValue.Text = now.JobsToday.ToString(System.Globalization.CultureInfo.CurrentCulture);
+                _claudeLine.Text = now.JobsToday == 1 ? "job today" : "jobs today";
+                SetRing(0);
+                SetBadge(ClaudeIcon, Brushes.White, null);
+                break;
+        }
+        SetGlow(_claudeTile, !lit ? null : now.State switch
+        {
+            ClaudeState.Working => WorkingGlow,
+            ClaudeState.Finished => FinishedGlow,
+            _ => SeenGlow,
+        });
+    }
+
+    private void ShowClaudeTime()
+    {
+        if (_claude.Current is { State: ClaudeState.Working, Job: ClaudeStatus.Job job }) _claudeValue.Text = ClaudeStatus.Elapsed(job);
+    }
+
+    private void SetRing(double fraction)
+    {
+        double circumference = Math.PI * (_claudeRing.Width - _claudeRing.StrokeThickness) / _claudeRing.StrokeThickness;
+        _claudeRing.StrokeDashArray = new DoubleCollection { circumference * fraction, 1000 };
+        _claudeRing.Opacity = fraction > 0 ? 1 : 0;
+    }
+
+    private void SetBadge(Geometry glyph, Brush stroke, Brush? fill)
+    {
+        _claudeGlyph.Data = glyph;
+        _claudeGlyph.Stroke = stroke;
+        _claudeBadge.Background = fill;
     }
 
     // ---------------- Focus timer ----------------
@@ -256,31 +332,14 @@ internal sealed class IslandHomePage : IslandPage
         SetGlow(_focus, _focusDone ? DoneGlow : _focusRunning ? FocusGlow : null);
     }
 
-    // ---------------- Weather ----------------
-
-    private void ShowWeather()
-    {
-        if (_weather.Latest is not WeatherService.Forecast f)
-        {
-            _skyText.Text = "No forecast yet";
-            SetGlow(_sky, null);
-            return;
-        }
-        _skyTemp.Text = $"{f.Temperature}°";
-        _skyText.Text = $"{f.City} · {WeatherService.Describe(f.Code).Text}";
-        _skyIcon.Content = Icon(IslandWeatherPage.IconFor(f.Code), 26, IslandWeatherPage.ColorFor(f.Code));
-        SetGlow(_sky, WeatherService.Describe(f.Code).Icon switch
-        {
-            "sun" or "partly" => SunGlow,
-            "rain" or "storm" => RainGlow,
-            _ => GreyGlow,
-        });
-    }
-
     // ---------------- Tiles and glow ----------------
 
+    // A ring, started at 12 o'clock.
+    private static Ellipse RingEllipse(Brush stroke, double size = 34) =>
+        new() { Width = size, Height = size, StrokeThickness = 2.5, Stroke = stroke, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new RotateTransform(-90) };
+
     // Label top left, `corner` top right, `bottom` at the bottom; a dark base under a glow layer.
-    private static GlowTile MakeTile(string label, FrameworkElement corner, FrameworkElement bottom)
+    private static GlowTile MakeTile(string label, FrameworkElement corner, FrameworkElement bottom, TextBlock line)
     {
         var glow = new Border { CornerRadius = new CornerRadius(Corner), Opacity = 0 };
         var title = Text(label, 12, Muted, FontWeights.Medium);
@@ -299,10 +358,10 @@ internal sealed class IslandHomePage : IslandPage
             ClipToBounds = true,
             Child = new Grid { Children = { glow, body } },
         };
-        return new GlowTile(glow, frame);
+        return new GlowTile(glow, frame, title, line);
     }
 
-    // A white circle with a black glyph, like the video's tile buttons.
+    // A white circle with a black glyph, like the tile buttons.
     private static Button RoundButton(Path glyph, double size, string name, Action click)
     {
         var button = new Button
@@ -336,12 +395,16 @@ internal sealed class IslandHomePage : IslandPage
             tile.Glow.Background = gradient;
             tile.Glow.BorderThickness = new Thickness(1);
             tile.Glow.BorderBrush = Frozen.Brush(Color.FromArgb(0x80, c.R, c.G, c.B));
+            tile.Label.Foreground = LitLabel;
+            tile.Line.Foreground = Brushes.White;
             Fade(tile.Glow, 1);
         }
         else
         {
             if (tile.Glow.Tag is null) return;
             tile.Glow.Tag = null;
+            tile.Label.Foreground = Muted;
+            tile.Line.Foreground = Muted;
             Fade(tile.Glow, 0);
         }
     }
@@ -349,8 +412,8 @@ internal sealed class IslandHomePage : IslandPage
     private static void Fade(UIElement e, double to) =>
         e.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(to, TimeSpan.FromMilliseconds(300)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
 
-    // The artwork's main color: the average of its saturated pixels (grey and near-black/white ones skipped),
-    // then brightened so it reads as a glow on black. A 16×16 copy is enough, and it runs once per track.
+    // The artwork's main color: the average of its saturated pixels (grey and near-black/white ones skipped), then
+    // brightened only as far as white text stays readable on it. A 16×16 copy is enough, and it runs once per track.
     private static Color Dominant(BitmapSource art)
     {
         try
@@ -369,8 +432,11 @@ internal sealed class IslandHomePage : IslandPage
             }
             if (weight == 0) return GreyGlow;
             r /= weight; g /= weight; b /= weight;
-            double scale = 255 / Math.Max(r, Math.Max(g, b));   // full brightness, same hue
-            return Color.FromRgb((byte)(r * scale), (byte)(g * scale), (byte)(b * scale));
+            double scale = 200 / Math.Max(r, Math.Max(g, b));   // same hue, at a fixed strength
+            r *= scale; g *= scale; b *= scale;
+            double luma = 0.299 * r + 0.587 * g + 0.114 * b;
+            if (luma > 110) { double dim = 110 / luma; r *= dim; g *= dim; b *= dim; }   // yellows and greens read brighter
+            return Color.FromRgb((byte)r, (byte)g, (byte)b);
         }
         catch (Exception)
         {
@@ -382,6 +448,7 @@ internal sealed class IslandHomePage : IslandPage
     {
         _focusTick.Stop();
         _doneTimer.Stop();
-        _weather.PillChanged -= ShowWeather;
+        _claudeTick.Stop();
+        _claude.Changed -= ShowClaude;
     }
 }

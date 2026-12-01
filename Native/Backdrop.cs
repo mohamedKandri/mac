@@ -49,10 +49,22 @@ internal static class Backdrop
 
         int darkMode = dark ? 1 : 0;
         Win32.DwmSetWindowAttribute(hwnd, Win32.DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkMode, sizeof(int));
+        SetAccent(hwnd, tint, blur);
+    }
 
+    // The blur alone, on any window, ours or not (TaskbarGlass puts it on Explorer's taskbar).
+    public static void SetAccent(IntPtr hwnd, Color tint, bool blur) =>
+        SetAccent(hwnd, tint, blur ? Win32.ACCENT_ENABLE_ACRYLICBLURBEHIND : Win32.ACCENT_DISABLED);
+
+    // `state` is one of Win32.ACCENT_*: acrylic, a plain blur, a tint with no blur, or off.
+    public static void SetAccent(IntPtr hwnd, Color tint, int state)
+    {
         var accent = new Win32.ACCENT_POLICY
         {
-            AccentState = blur ? Win32.ACCENT_ENABLE_ACRYLICBLURBEHIND : Win32.ACCENT_DISABLED,
+            AccentState = state,
+            // Acrylic always paints the tint; the other two only with this flag.
+            AccentFlags = state is Win32.ACCENT_ENABLE_BLURBEHIND or Win32.ACCENT_ENABLE_TRANSPARENTGRADIENT
+                ? Win32.ACCENT_FLAG_DRAW_GRADIENT : 0,
             // A fully transparent tint makes the acrylic glitch, so keep at least a little alpha.
             GradientColor = ((uint)Math.Max(tint.A, (byte)1) << 24) | ((uint)tint.B << 16) | ((uint)tint.G << 8) | tint.R,
         };

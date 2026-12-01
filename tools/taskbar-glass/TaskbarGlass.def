@@ -1,0 +1,4 @@
+LIBRARY TaskbarGlass
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE

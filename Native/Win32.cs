@@ -223,7 +223,9 @@ internal static class Win32
     // ---------------- user32.dll: window composition (blur) ----------------
 
     public const int WCA_ACCENT_POLICY = 19;
-    public const int ACCENT_DISABLED = 0, ACCENT_ENABLE_ACRYLICBLURBEHIND = 4;
+    public const int ACCENT_DISABLED = 0, ACCENT_ENABLE_TRANSPARENTGRADIENT = 2, ACCENT_ENABLE_BLURBEHIND = 3,
+        ACCENT_ENABLE_ACRYLICBLURBEHIND = 4;
+    public const int ACCENT_FLAG_DRAW_GRADIENT = 2;   // with BLURBEHIND / TRANSPARENTGRADIENT: paint GradientColor too
 
     [StructLayout(LayoutKind.Sequential)]
     public struct ACCENT_POLICY
@@ -440,6 +442,19 @@ internal static class Win32
     // Bit 0x8000 set = the key is down right now.
     [DllImport("user32.dll")]
     public static extern short GetAsyncKeyState(int vk);
+
+    public const int WM_HOTKEY = 0x0312;               // a registered shortcut was pressed; wParam = its id
+
+    // Claims a system-wide shortcut: Windows then sends WM_HOTKEY to this window instead of passing the keys on.
+    // Fails if another program already holds it.
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint vk);
+
+    // Gives the shortcut back, so the keys reach other programs again.
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
     // Simulates key presses (used to send one harmless key, see WinNumberKeys).
     public const uint INPUT_KEYBOARD = 1, KEYEVENTF_KEYUP = 0x0002;

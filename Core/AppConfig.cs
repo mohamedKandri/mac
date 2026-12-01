@@ -22,7 +22,22 @@ public sealed class AppConfig
     public DockConfig Dock { get; init; } = new();
     public NotchConfig Notch { get; init; } = new();
     public IslandConfig Island { get; init; } = new();
+    public TaskbarConfig Taskbar { get; init; } = new();
     public ColorsConfig Colors { get; init; } = new();
+}
+
+// The real Windows taskbar, when it shows (dock off, or dock.hideTaskbar false).
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed class TaskbarConfig
+{
+    // Frosted glass instead of Windows' own background (tint `colors.*.dockGlass`). Loads a small DLL into Explorer
+    // (Native/TaskbarGlass), so it's off unless asked for.
+    public bool Glass { get; init; } = false;
+
+    // How much the glass blurs what's behind it. "frosted": Windows' acrylic, like the bar. "light": a plain blur,
+    // without acrylic's milky layer. "none": no blur at all, just the tint over whatever is behind.
+    public static readonly string[] KnownBlurs = ["frosted", "light", "none"];
+    public string Blur { get; init; } = "frosted";
 }
 
 // The black pill centered in the menu bar (like the iPhone's Dynamic Island): shows the time, and opens into a
@@ -34,6 +49,9 @@ public sealed class IslandConfig
 
     // The weather page's city (Open-Meteo looks it up by name). "" = no weather page data.
     public string WeatherCity { get; init; } = "Casablanca";
+
+    // Ctrl+Alt+T opens the island on Home, and closes it again.
+    public bool Shortcut { get; init; } = true;
 }
 
 // The black notch on the right edge of the primary monitor: system rings with a details popup on hover.

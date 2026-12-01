@@ -68,6 +68,8 @@ public static class ConfigLoader
         if (c.Dock.Pinned.Any(string.IsNullOrWhiteSpace)) return "dock.pinned contains an empty entry.";
         if (!DockConfig.KnownStyles.Contains(c.Dock.Style))
             return $"dock.style must be one of: {string.Join(", ", DockConfig.KnownStyles)} (got '{c.Dock.Style}').";
+        if (!TaskbarConfig.KnownBlurs.Contains(c.Taskbar.Blur))
+            return $"taskbar.blur must be one of: {string.Join(", ", TaskbarConfig.KnownBlurs)} (got '{c.Taskbar.Blur}').";
         foreach (var ring in c.Notch.Rings)
         {
             if (!NotchConfig.KnownRings.Contains(ring))

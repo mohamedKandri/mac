@@ -19,6 +19,7 @@ public partial class App : Application
     private BarManager? _bars;
     private ThemeManager? _theme;
     private Taskbar? _taskbar;
+    private TaskbarGlass? _taskbarGlass;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -71,6 +72,9 @@ public partial class App : Application
 
         // The dock replaces the Windows taskbar (dock.hideTaskbar); also undoes a hide left over by a hard kill.
         _taskbar = new Taskbar();
+        // taskbar.glass: frosted glass on the taskbar when it shows; follows the theme like the bar.
+        _taskbarGlass = new TaskbarGlass((title, text) => tray.Notify(title, text, warning: true));
+        _theme.Changed += () => ApplyTaskbar(config.Current);
         ApplyTaskbar(config.Current);
 
         // A clean way for other programs (publish.ps1) to ask MacShell to quit, so the taskbar and screen space are
@@ -129,13 +133,15 @@ public partial class App : Application
                 "dock-windows" => () => bars.Dock?.OpenFirstWindowList(),
                 "notch" => () => bars.Notch?.OpenFirstPopup(),
                 "island" => () => bars.Island?.Expand(pin: true),
-                "island-home" => () => bars.Island?.OpenPageForTest(1),
+                "island-home" => () => bars.Island?.OpenPageForTest(0),
                 "island-focus" => () => bars.Island?.StartFocusForTest(),
-                "island-calendar" => () => bars.Island?.OpenPageForTest(2),
-                "island-weather" => () => bars.Island?.OpenPageForTest(3),
-                "island-shelf" => () => bars.Island?.OpenPageForTest(4),
-                "island-toggles" => () => bars.Island?.OpenPageForTest(5),
-                "island-network" => () => bars.Island?.OpenPageForTest(6),
+                "island-claude" => () => bars.Island?.OpenPageForTest(1),
+                "island-playing" => () => bars.Island?.OpenPageForTest(2),
+                "island-calendar" => () => bars.Island?.OpenPageForTest(3),
+                "island-weather" => () => bars.Island?.OpenPageForTest(4),
+                "island-shelf" => () => bars.Island?.OpenPageForTest(5),
+                "island-toggles" => () => bars.Island?.OpenPageForTest(6),
+                "island-network" => () => bars.Island?.OpenPageForTest(7),
                 "island-lyrics" => () => Dispatcher.InvokeAsync(() => bars.Island?.OpenLyricsForTest(), System.Windows.Threading.DispatcherPriority.ApplicationIdle),
                 _ => null,
             };
@@ -154,8 +160,14 @@ public partial class App : Application
 
     private void ApplyTaskbar(AppConfig config)
     {
-        if (config.Dock.Enabled && config.Dock.HideTaskbar) _taskbar?.Hide();
+        bool hidden = config.Dock.Enabled && config.Dock.HideTaskbar;
+        if (hidden) _taskbar?.Hide();
         else _taskbar?.Restore();
+
+        // No glass while hidden, or with Windows' Transparency effects off (the bar goes opaque then too).
+        if (_theme is not null)
+            _taskbarGlass?.Apply(!hidden && config.Taskbar.Glass && _theme.Blur, ThemeManager.ParseColor(_theme.Palette.DockGlass),
+                config.Taskbar.Blur);
     }
 
     private static string Summary(AppConfig c) =>
@@ -167,6 +179,7 @@ public partial class App : Application
         // Each step on its own: a failure in one must not skip the others.
         try { _bars?.ReleaseAll(); } catch { }
         try { _taskbar?.Restore(); } catch { }   // never leave the user without a taskbar
+        try { _taskbarGlass?.Disable(); } catch { }   // Explorer's own taskbar background back
         try { _tray?.Dispose(); } catch { }
         try
         {
@@ -181,6 +194,7 @@ public partial class App : Application
     {
         _bars?.Dispose();      // full screen area back right away, on every monitor
         _taskbar?.Dispose();   // taskbar visible again, with the user's own auto-hide setting
+        _taskbarGlass?.Dispose();   // and with its own background
         _config?.Dispose();
         _theme?.Dispose();
         _tray?.Dispose();      // removes the tray icon right away instead of leaving a ghost

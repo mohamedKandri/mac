@@ -41,7 +41,8 @@ Saving it applies within about a second; a broken save never crashes the app.
     "numberShortcuts": true,                                          // Win+1…9 open/switch to the Nth dock app
     "pinned": ["File Explorer", "Microsoft Edge", "Settings"]         // Start > All apps names, app IDs, or .exe/.lnk paths
   },
-  "island": { "enabled": true, "weatherCity": "Casablanca" },          // pill in the menu bar; weatherCity "" = no weather
+  "island": { "enabled": true, "weatherCity": "Casablanca", "shortcut": true },   // pill in the menu bar; weatherCity "" = no weather; shortcut = Ctrl+Alt+T opens it
+  "taskbar": { "glass": false, "blur": "frosted" },                                      // frosted real Windows taskbar while it shows (dock off); loads Native/TaskbarGlass into Explorer
   "notch": {
     "enabled": true,
     "rings": ["cpu", "memory", "disk", "battery"],                     // top to bottom; each known ring at most once

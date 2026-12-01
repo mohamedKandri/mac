@@ -6,26 +6,23 @@ using MacShell.Themes;
 
 namespace MacShell.Bar;
 
-// A short live text for the island's closed pill: "22°  Casablanca", "3 on the shelf".
-internal sealed record PillInfo(Geometry Icon, Brush Color, string Text);
+// A short live text for the island's closed pill: "22°  Casablanca", "3 on the shelf". No icon: just the text.
+internal sealed record PillInfo(Geometry? Icon, Brush Color, string Text);
 
-// One of the island's scroll pages after "now playing" and the calendar (weather, file shelf, toggles, network).
-// A page builds its own content, ContentWidth wide, and starts / stops its work in Shown / Hidden, so it costs
-// nothing while you're not looking at it. Like the rest of the island it lives in a layered window, so it should
-// change its visuals only when something actually changed.
+// One of the island's pages (Home, Claude, weather, file shelf, toggles, network). A page builds its own content and
+// starts / stops its work in Shown / Hidden, so it costs nothing while you're not looking at it. Like the rest of the
+// island it lives in a layered window, so it should change its visuals only when something actually changed.
 internal abstract class IslandPage : IDisposable
 {
-    public const double ContentWidth = 296;   // the open card's width (340) minus its 22 px side margins
+    public const double PageWidth = 416;      // the open card's width (460) minus its 22 px side margins
+    public const double ContentWidth = 296;   // the narrower column of the smaller pages, centered in the card
     protected static readonly SolidColorBrush Muted = Frozen.Brush(Color.FromRgb(0x9A, 0x9A, 0xA2));
     protected static readonly SolidColorBrush Track = Frozen.Brush(Color.FromRgb(0x2A, 0x2A, 0x2E));
     protected static readonly SolidColorBrush Tile = Frozen.Brush(Color.FromRgb(0x1C, 0x1C, 0x1F));
 
     public abstract FrameworkElement View { get; }
 
-    // The open card's width on this page (most use the standard 340; Home is wider).
-    public virtual double Width => ContentWidth + 44;
-
-    // The open card's height on this page.
+    // The height of this page's content (the island adds its status strip and tabs).
     public virtual double Height => 178;
 
     public virtual void Shown() { }

@@ -17,6 +17,8 @@
   <ItemGroup>
     <!-- Compiled into the exe so the tray icon needs no file next to it. Regenerate with tools\make-icon.ps1. -->
     <EmbeddedResource Include="Themes\MacShell.ico" LogicalName="MacShell.ico" />
+    <!-- The glass taskbar's Explorer side (Native/TaskbarGlass), built by tools\taskbar-glass\build.ps1. -->
+    <EmbeddedResource Include="Native\TaskbarGlass.dll" LogicalName="TaskbarGlass.dll" />
     <!-- Inter 4.1 (SIL Open Font License, see Themes\Fonts\Inter-LICENSE.txt), loaded as "./Themes/Fonts/#Inter". -->
     <Resource Include="Themes\Fonts\*.ttf" />
   </ItemGroup>

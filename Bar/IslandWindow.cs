@@ -13,29 +13,45 @@ using MacShell.Themes;
 namespace MacShell.Bar;
 
 // The black "island" centered in the menu bar, like the iPhone's Dynamic Island / a MacBook notch.
-// Collapsed: a bar-high pill showing the time, or what's playing (Native/MediaSessions). Hover (or click) and it
-// grows down into a card: the clock, or the track with previous / play-pause / next. It shrinks back 300 ms after
-// the mouse leaves. A click keeps it open until the next click; with a track playing, a click opens the lyrics
-// card instead (synced lyrics from LRCLIB via Core/LyricsService, following the song), and the next click closes it.
-// Scrolling the open island flips pages, like swiping on a phone: now playing / clock, calendar, then the
-// Home (glowing tiles: music, focus timer, weather), then the IslandPage pages: weather, file shelf, quick toggles, network. Closing always returns to the first page.
+// Collapsed: a bar-high pill with two small "eyes" that show Claude Code's state (Core/ClaudeStatus) beside the time,
+// or what's playing (Native/MediaSessions). Hover, click or Ctrl+Alt+T and it grows down into a card that opens on
+// Home (glowing tiles: Claude Code, music, focus timer), under a status strip and above a row of icon tabs. It shrinks
+// back 300 ms after the mouse leaves. A click keeps it open until the next click; with a track playing, a click opens
+// the lyrics card instead (synced lyrics from LRCLIB via Core/LyricsService, following the song), and the next click
+// closes it. The tabs, or scrolling like swiping on a phone, flip pages: Home, Claude, now playing / clock, calendar,
+// then the IslandPage pages: weather, file shelf, quick toggles, network. Closing always returns to Home.
 //
 // One layered window (AllowsTransparency) sized for the OPEN card; only the black shape is drawn, and fully
 // transparent pixels let clicks through to the bar below. It is owned by the menu bar window, so it always stays
 // above the bar. Black with 10 px concave flares where it meets the top edge, like the notch and the dock.
 internal sealed class IslandWindow : OverlayWindow
 {
-    // Open card: 128 high for the clock, 178 with a track (artwork, progress bar, controls).
-    // Lyrics card (click while a track plays): wider, not taller, than the track card. Cover + controls on the left,
-    // title + four lines of lyrics on the right.
-    private const double Flare = 10, CollapsedWidth = 168, OpenWidth = 340, OpenHeight = 128, MediaHeight = 178, Radius = 22;
-    private const double LyricsWidth = 460, LyricsHeight = 178, LyricsCover = 112, LyricsViewport = 104;
-    // Pages (mouse wheel while open). The calendar page fits six week rows.
-    private const int HomePage = 1, CalendarPage = 2, FirstExtraPage = 3;
-    private const double CalendarHeight = 214, DayCell = 24;
-    private static readonly SolidColorBrush DotOff = Frozen.Brush(Color.FromArgb(0x59, 0xFF, 0xFF, 0xFF));
+    // Open card: one width for every page, so the tabs don't slide sideways under the mouse. Its height = the status
+    // strip + the page's content + the tabs: 102 high for the clock, 152 with a track (artwork, progress bar, controls).
+    // Lyrics card (click while a track plays): no strip or tabs. Cover + controls on the left, title + four lines of
+    // lyrics on the right.
+    private const double Flare = 10, CollapsedWidth = 168, OpenWidth = 460, ClockContent = 102, MediaContent = 152, Radius = 22;
+    private const double LyricsHeight = 178, LyricsCover = 112, LyricsViewport = 104;
+    private const double StripHeight = 20, TabHeight = 32, SectionGap = 10, CardTop = 12, CardBottom = 10;
+    private const double Chrome = CardTop + StripHeight + SectionGap + SectionGap + TabHeight + CardBottom;
+    // Pages (tabs, or the mouse wheel while open). The calendar page fits six week rows.
+    private const int HomePage = 0, ClaudePage = 1, NowPlayingPage = 2, CalendarPage = 3, FirstExtraPage = 4;
+    private const double CalendarContent = 188, DayCell = 24;
+    private const int ShortcutId = 1, EscapeId = 2;
+    private const uint VK_T = 0x54, VK_ESCAPE = 0x1B;
     private static readonly SolidColorBrush LyricDim = Frozen.Brush(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush TabActive = Frozen.Brush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush TabIdle = Frozen.Brush(Color.FromRgb(0xC8, 0xC8, 0xCE));
+    private static readonly SolidColorBrush EqualizerRed = Frozen.Brush(Color.FromRgb(0xE5, 0x48, 0x4D));
+    private static readonly SolidColorBrush EyeWorking = Frozen.Brush(Color.FromRgb(0xFF, 0x8A, 0x4C));
+    private static readonly SolidColorBrush EyeFinished = Frozen.Brush(Color.FromRgb(0x4D, 0xA3, 0xFF));
     private const double ContentWidth = OpenWidth - 44;   // inside the card's 22 px side margins
+    private static readonly Geometry TabHome = Frozen.Geometry("M4,11 L12,4 L20,11 M6,9.5 V20 H18 V9.5");
+    private static readonly Geometry TabCalendar = Frozen.Geometry("M5,5 H19 V20 H5 Z M4,10 H20 M8,3 V7 M16,3 V7");
+    private static readonly Geometry TabWeather = Frozen.Geometry("M7,18 H17 A4,4 0 0 0 17,10 A5.5,5.5 0 0 0 6.6,11.6 A3.2,3.2 0 0 0 7,18 Z");
+    private static readonly Geometry TabShelf = Frozen.Geometry("M4,13 L6.5,5 H17.5 L20,13 V19 H4 Z M4,13 H9 L10,15 H14 L15,13 H20");
+    private static readonly Geometry TabToggles = Frozen.Geometry("M4,8 H14 M18,8 H20 M4,16 H6 M10,16 H20 M14,6 H18 V10 H14 Z M6,14 H10 V18 H6 Z");
+    private static readonly Geometry TabNetwork = Frozen.Geometry("M8,4 V18 M4,14 L8,18 L12,14 M16,20 V6 M12,10 L16,6 L20,10");
     private static readonly Duration Motion = TimeSpan.FromMilliseconds(220);
     private static readonly SolidColorBrush Muted = Frozen.Brush(Color.FromRgb(0x9A, 0x9A, 0xA2));
     private static readonly SolidColorBrush Playing = Frozen.Brush(Color.FromRgb(0x34, 0xC7, 0x59));
@@ -74,12 +90,19 @@ internal sealed class IslandWindow : OverlayWindow
     private readonly FrameworkElement _calendarCard;
     private readonly TextBlock _calendarTitle, _calendarToday;
     private readonly System.Windows.Controls.Primitives.UniformGrid _calendarDays = new() { Columns = 7 };
-    private readonly StackPanel _pageDots = new() { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, -14, 0) };
-    private int _page;                 // 0 = now playing / clock, 1 = home, 2 = calendar, 3+ = _pages[_page - 3]
+    private int _page = HomePage;      // see the page constants; FirstExtraPage + i = _pages[i]
     private readonly List<IslandPage> _pages = [];
     private readonly IslandShelfPage _shelf;
     private readonly IslandWeatherPage _weather;
     private readonly IslandHomePage _home;
+    private readonly IslandClaudePage _claudePage;
+    private readonly ClaudeStatus _claude = new();
+    private readonly GlobalHotkey? _hotkeys;
+    private readonly Grid _cards;
+    private readonly FrameworkElement _strip, _tabs, _stripEqualizer, _stripClaude;
+    private readonly TextBlock _stripDate, _stripTime, _stripProject;
+    private readonly List<(Border Eye, Border Other)> _eyes = [];
+    private readonly List<(int Page, Border Back, Path Icon, TextBlock Label)> _tabButtons = [];
     private readonly StackPanel _pillInfo = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Visibility = Visibility.Collapsed };
     private int PageCount => FirstExtraPage + _pages.Count;
     private double _wheel;             // wheel movement not yet turned into a page flip (touchpads send small steps)
@@ -90,17 +113,17 @@ internal sealed class IslandWindow : OverlayWindow
 
     public string DeviceName { get; }
 
-    public IslandWindow(double barHeight, Core.IslandConfig config, string deviceName, IntPtr owner) : base(clickThrough: false)
+    public IslandWindow(double barHeight, Core.IslandConfig config, string deviceName, IntPtr owner, Action<string, string> notify) : base(clickThrough: false)
     {
         DeviceName = deviceName;
         _collapsedHeight = barHeight;
-        // Room for the widest and the tallest card; the rest of the window is transparent (click-through).
-        Width = Math.Max(OpenWidth, LyricsWidth) + 2 * Flare;
-        Height = Math.Max(Math.Max(MediaHeight, LyricsHeight), CalendarHeight);
+        // Room for the tallest card; the rest of the window is transparent (click-through).
+        Width = OpenWidth + 2 * Flare;
+        Height = Chrome + CalendarContent;
 
-        // Collapsed content: the time, or (while something plays) a tiny artwork square, the title, three green bars.
+        // Collapsed content: the eyes, then the time, or (while something plays) a tiny artwork square, the title, three green bars.
         _smallTime = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        _pillTitle = new TextBlock { FontSize = 12, FontWeight = FontWeights.Medium, MaxWidth = 106, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        _pillTitle = new TextBlock { FontSize = 12, FontWeight = FontWeights.Medium, MaxWidth = 86, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         _pillArt = new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 7, 0), Background = ArtPlaceholder, VerticalAlignment = VerticalAlignment.Center };
         _pillNowPlaying = new StackPanel
         {
@@ -109,7 +132,14 @@ internal sealed class IslandWindow : OverlayWindow
             Visibility = Visibility.Collapsed,
             Children = { _pillArt, _pillTitle, Bars() },
         };
-        _collapsed = new Grid { Children = { _smallTime, _pillNowPlaying, _pillInfo } };
+        var pillEyes = Eyes();
+        pillEyes.Margin = new Thickness(0, 0, 8, 0);
+        _collapsed = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Children = { pillEyes, new Grid { VerticalAlignment = VerticalAlignment.Center, Children = { _smallTime, _pillNowPlaying, _pillInfo } } },
+        };
 
         // Open content, nothing playing: big time, the date.
         _bigTime = new TextBlock { FontSize = 34, FontWeight = FontWeights.SemiBold };
@@ -222,8 +252,9 @@ internal sealed class IslandWindow : OverlayWindow
         _weather = new IslandWeatherPage(config.WeatherCity);
         _shelf = new IslandShelfPage();
         _pages.AddRange([_weather, _shelf, new IslandTogglesPage(), new IslandNetworkPage()]);
-        _home = new IslandHomePage(_weather, () => _media.TogglePlayPause());
+        _home = new IslandHomePage(_claude, () => _media.TogglePlayPause(), () => SetPage(ClaudePage));
         _home.PillChanged += UpdatePill;
+        _claudePage = new IslandClaudePage(_claude);
         _shelf.Dragging += dragging =>
         {
             // Dragging a file out: stay open meanwhile, then close as usual if the mouse has left.
@@ -231,18 +262,62 @@ internal sealed class IslandWindow : OverlayWindow
             if (!dragging && !IsMouseOver) _closeTimer.Start();
         };
         foreach (var page in _pages) page.PillChanged += UpdatePill;
-        for (int i = 0; i < PageCount; i++)
-            _pageDots.Children.Add(new Border { Width = 4, Height = 4, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 3, 0, 3), Background = DotOff });
 
-        _open = new Grid { Margin = new Thickness(22, 16, 22, 10), Opacity = 0, Children = { _clockCard, _mediaCard, _lyricsCard, _calendarCard, _pageDots } };
-        foreach (var page in _pages.Prepend(_home))
+        // Status strip: the eyes, the date and time (on the Claude page: "Claude Code" and the project), a small
+        // frozen equalizer while music plays.
+        _stripDate = new TextBlock { FontSize = 11, Foreground = Muted, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        _stripProject = new TextBlock { FontSize = 11, Foreground = Muted, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, MaxWidth = 200, TextTrimming = TextTrimming.CharacterEllipsis };
+        _stripClaude = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, 0, 8, 0),
+            Visibility = Visibility.Collapsed,
+            Children = { new TextBlock { Text = "Claude Code", FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center }, _stripProject },
+        };
+        _stripTime = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        _stripEqualizer = Equalizer();
+        DockPanel.SetDock(_stripEqualizer, Dock.Right);
+        var stripEyes = Eyes();
+        stripEyes.Margin = new Thickness(0, 0, 8, 0);
+        _strip = new DockPanel
+        {
+            Height = StripHeight,
+            LastChildFill = false,
+            Margin = new Thickness(0, 0, 0, SectionGap),
+            Children = { _stripEqualizer, stripEyes, _stripClaude, _stripDate, _stripTime },
+        };
+        foreach (FrameworkElement part in new[] { stripEyes, _stripClaude, _stripDate, _stripTime }) DockPanel.SetDock(part, Dock.Left);
+
+        // Tabs: one icon per page; the current one also shows its name.
+        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Height = TabHeight, Margin = new Thickness(0, SectionGap, 0, 0) };
+        tabs.Children.Add(Tab("Home", TabHome, HomePage));
+        tabs.Children.Add(Tab("Claude", IslandHomePage.ClaudeIcon, ClaudePage));
+        tabs.Children.Add(Tab("Now playing", NoteIcon, NowPlayingPage));
+        tabs.Children.Add(Tab("Calendar", TabCalendar, CalendarPage));
+        tabs.Children.Add(Tab("Weather", TabWeather, FirstExtraPage));
+        tabs.Children.Add(Tab("Shelf", TabShelf, FirstExtraPage + 1));
+        tabs.Children.Add(Tab("Toggles", TabToggles, FirstExtraPage + 2));
+        tabs.Children.Add(Tab("Network", TabNetwork, FirstExtraPage + 3));
+        _tabs = tabs;
+
+        _cards = new Grid { Children = { _clockCard, _mediaCard, _lyricsCard, _calendarCard } };
+        foreach (var page in _pages.Prepend<IslandPage>(_claudePage).Prepend(_home))
         {
             page.View.Visibility = Visibility.Collapsed;
-            page.View.HorizontalAlignment = HorizontalAlignment.Left;
+            page.View.HorizontalAlignment = HorizontalAlignment.Center;
             page.View.VerticalAlignment = VerticalAlignment.Top;
-            var openGrid = (Grid)_open;
-            openGrid.Children.Insert(openGrid.Children.Count - 1, page.View);   // below the page dots
+            _cards.Children.Add(page.View);
         }
+        var openLayout = new Grid { Margin = new Thickness(22, CardTop, 22, CardBottom), Opacity = 0 };
+        openLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        openLayout.RowDefinitions.Add(new RowDefinition());
+        openLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(_cards, 1);
+        Grid.SetRow(_tabs, 2);
+        openLayout.Children.Add(_strip);
+        openLayout.Children.Add(_cards);
+        openLayout.Children.Add(_tabs);
+        _open = openLayout;
 
         _body = new Border
         {
@@ -323,6 +398,27 @@ internal sealed class IslandWindow : OverlayWindow
         UpdateTime();
         _media.Changed += UpdateMedia;
         _progressTimer.Tick += (_, _) => UpdateProgress();
+        _claude.Changed += OnClaudeChanged;
+        _stripEqualizer.Visibility = Visibility.Collapsed;
+        ShowCards();
+        OnClaudeChanged();
+
+        if (config.Shortcut)
+        {
+            _hotkeys = new GlobalHotkey();
+            _hotkeys.Pressed += id =>
+            {
+                if (id == EscapeId) CloseFromKeyboard();
+                else if (_isOpen) CloseFromKeyboard();
+                else if (!_hiddenForFullscreen)
+                {
+                    Expand(pin: true);
+                    _hotkeys.Register(EscapeId, 0, VK_ESCAPE);   // only while open: Esc belongs to the other apps otherwise
+                }
+            };
+            if (!_hotkeys.Register(ShortcutId, GlobalHotkey.MOD_CONTROL | GlobalHotkey.MOD_ALT, VK_T))
+                notify("Ctrl+Alt+T is taken", "Another program holds this shortcut, so it won't open the island. Hover and click still work.");
+        }
 
         new WindowInteropHelper(this).Owner = owner;   // stays above the menu bar
         DpiChanged += (_, _) => Dispatcher.InvokeAsync(Place, DispatcherPriority.Loaded);
@@ -345,17 +441,51 @@ internal sealed class IslandWindow : OverlayWindow
         if (pin) _pinned = true;
         if (_isOpen) return;
         _isOpen = true;
-        Animate(OpenCardWidth, OpenCardHeight, Radius, openOpacity: 1);
+        CurrentExtraPage?.Shown();
+        Animate(OpenWidth, OpenCardHeight, Radius, openOpacity: 1);
         UpdateProgress();
         SyncProgressTimer();
     }
 
     private bool HasTrack => _media.Current.Active && !string.IsNullOrEmpty(_media.Current.Title);
     private int ShelfPage => FirstExtraPage + _pages.IndexOf(_shelf);
-    private IslandPage? CurrentExtraPage => _page == HomePage ? _home : _page >= FirstExtraPage ? _pages[_page - FirstExtraPage] : null;
-    private double OpenCardWidth => CurrentExtraPage?.Width ?? OpenWidth;
-    private double OpenCardHeight => CurrentExtraPage is IslandPage p ? p.Height + 26 : _page == CalendarPage ? CalendarHeight
-        : _lyricsOpen ? LyricsHeight : HasTrack ? MediaHeight : OpenHeight;   // +26 = the card's top and bottom margins
+    private IslandPage? CurrentExtraPage => _page == HomePage ? _home : _page == ClaudePage ? _claudePage : _page >= FirstExtraPage ? _pages[_page - FirstExtraPage] : null;
+    private double OpenCardHeight => _lyricsOpen ? LyricsHeight
+        : Chrome + (CurrentExtraPage?.Height ?? (_page == CalendarPage ? CalendarContent : HasTrack ? MediaContent : ClockContent));
+
+    // Ctrl+Alt+T or Esc: closes whatever is open, pinned or not.
+    private void CloseFromKeyboard()
+    {
+        _pinned = false;
+        _lyricsOpen = false;
+        Collapse();
+    }
+
+    // Claude's state changed (or this page came into view): eyes, pill, strip, and the card's color on the Claude page.
+    private void OnClaudeChanged()
+    {
+        var now = _claude.Current;
+        Brush eye = now.State switch
+        {
+            ClaudeState.Working => EyeWorking,
+            ClaudeState.Finished => EyeFinished,
+            ClaudeState.Seen => Playing,
+            _ => Brushes.White,
+        };
+        foreach (var (left, right) in _eyes) left.Background = right.Background = eye;
+        _stripProject.Text = now.Job?.Project ?? "";
+        UpdatePill();
+        ShowCards();
+        if (_isOpen && _page == ClaudePage) _claude.MarkSeen();
+    }
+
+    // What Claude adds to the closed pill: nothing when idle or already seen (the eyes say enough).
+    private PillInfo? ClaudePill => _claude.Current switch
+    {
+        { State: ClaudeState.Working, Job: ClaudeStatus.Job job } => new PillInfo(null, Brushes.White, $"Claude {ClaudeStatus.ElapsedMinutes(job)} min"),
+        { State: ClaudeState.Finished } => new PillInfo(null, Brushes.White, "Claude done"),
+        _ => null,
+    };
 
     // ---------------- Pages (mouse wheel) ----------------
 
@@ -374,7 +504,7 @@ internal sealed class IslandWindow : OverlayWindow
     }
 
     // For the `--open island-calendar` / `island-weather` / ... developer switches: open, pinned, on that page
-    // (1 = home, 2 = calendar, 3 = weather, 4 = shelf, 5 = toggles, 6 = network).
+    // (0 = home, 1 = claude, 2 = now playing, 3 = calendar, 4 = weather, 5 = shelf, 6 = toggles, 7 = network).
     internal void OpenPageForTest(int page)
     {
         Expand(pin: true);
@@ -395,8 +525,9 @@ internal sealed class IslandWindow : OverlayWindow
         CurrentExtraPage?.Shown();
         if (page == CalendarPage) BuildCalendar();
         ShowCards();
-        Animate(OpenCardWidth, OpenCardHeight, Radius, openOpacity: 1);
-        _open.BeginAnimation(OpacityProperty, new DoubleAnimation(0.2, 1, TimeSpan.FromMilliseconds(180)));
+        Animate(OpenWidth, OpenCardHeight, Radius, openOpacity: 1);
+        _cards.BeginAnimation(OpacityProperty, new DoubleAnimation(0.2, 1, TimeSpan.FromMilliseconds(180)));
+        if (page == ClaudePage) _claude.MarkSeen();
     }
 
     // This month as a 7-column grid; blanks before the 1st; today in a white circle.
@@ -447,12 +578,13 @@ internal sealed class IslandWindow : OverlayWindow
     // The lyrics card stays open (pinned) until the next click.
     private void OpenLyrics()
     {
-        _page = 0;
+        CurrentExtraPage?.Hidden();
+        _page = NowPlayingPage;
         _lyricsOpen = true;
         _pinned = true;
         _isOpen = true;
         ShowCards();
-        Animate(LyricsWidth, LyricsHeight, Radius, openOpacity: 1);
+        Animate(OpenWidth, LyricsHeight, Radius, openOpacity: 1);
         LoadLyrics();
         UpdateProgress();
         SyncProgressTimer();
@@ -528,26 +660,37 @@ internal sealed class IslandWindow : OverlayWindow
         _lyricsOpen = false;
         _pinned = false;
         ShowCards();
-        if (_body.IsMouseOver) Animate(OpenCardWidth, OpenCardHeight, Radius, openOpacity: 1);
+        if (_body.IsMouseOver) Animate(OpenWidth, OpenCardHeight, Radius, openOpacity: 1);
         else Collapse();
         UpdateProgress();
     }
 
-    // Which open card shows: the calendar page, else the clock (nothing playing), the compact track card or the
-    // lyrics card. The page dots show on the pages, not on the lyrics card (its wheel scrolls the lyrics).
+    // Which open card shows, and the strip and tabs around it. The lyrics card has neither: its wheel scrolls the lyrics.
     private void ShowCards()
     {
-        bool active = HasTrack, calendar = _page == CalendarPage, first = _page == 0;
+        bool active = HasTrack, calendar = _page == CalendarPage, playing = _page == NowPlayingPage;
         _calendarCard.Visibility = calendar ? Visibility.Visible : Visibility.Collapsed;
-        _clockCard.Visibility = first && !active ? Visibility.Visible : Visibility.Collapsed;
-        _mediaCard.Visibility = first && active && !_lyricsOpen ? Visibility.Visible : Visibility.Collapsed;
-        _lyricsCard.Visibility = first && active && _lyricsOpen ? Visibility.Visible : Visibility.Collapsed;
+        _clockCard.Visibility = playing && !active ? Visibility.Visible : Visibility.Collapsed;
+        _mediaCard.Visibility = playing && active && !_lyricsOpen ? Visibility.Visible : Visibility.Collapsed;
+        _lyricsCard.Visibility = playing && active && _lyricsOpen ? Visibility.Visible : Visibility.Collapsed;
         _home.View.Visibility = _page == HomePage ? Visibility.Visible : Visibility.Collapsed;
+        _claudePage.View.Visibility = _page == ClaudePage ? Visibility.Visible : Visibility.Collapsed;
         for (int i = 0; i < _pages.Count; i++)
             _pages[i].View.Visibility = _page == FirstExtraPage + i ? Visibility.Visible : Visibility.Collapsed;
-        _pageDots.Visibility = _lyricsOpen ? Visibility.Collapsed : Visibility.Visible;
-        for (int i = 0; i < _pageDots.Children.Count; i++)
-            ((Border)_pageDots.Children[i]).Background = i == _page ? Brushes.White : DotOff;
+
+        _strip.Visibility = _tabs.Visibility = _lyricsOpen ? Visibility.Collapsed : Visibility.Visible;
+        bool claude = _page == ClaudePage && !_lyricsOpen;
+        _stripClaude.Visibility = claude ? Visibility.Visible : Visibility.Collapsed;
+        _stripDate.Visibility = claude ? Visibility.Collapsed : Visibility.Visible;
+        _body.Background = claude ? _claudePage.CardBrush : Brushes.Black;
+        foreach (var (page, back, icon, label) in _tabButtons)
+        {
+            bool current = page == _page;
+            back.Background = current ? TabActive : Brushes.Transparent;
+            back.Padding = new Thickness(current ? 12 : 0, 0, current ? 12 : 0, 0);
+            icon.Stroke = current ? Brushes.White : TabIdle;
+            label.Visibility = current ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     // For the `--soak` test: unpin and close, as if clicked again.
@@ -563,8 +706,9 @@ internal sealed class IslandWindow : OverlayWindow
     {
         if (!_isOpen || _pinned) return;
         _isOpen = false;
+        _hotkeys?.Unregister(EscapeId);
         CurrentExtraPage?.Hidden();   // stops its sampling (network) while closed
-        _page = 0;          // closing always returns to the first page
+        _page = HomePage;   // closing always returns to Home
         _wheel = 0;
         ShowCards();
         Animate(CollapsedWidth, _collapsedHeight, 10, openOpacity: 0);
@@ -591,11 +735,12 @@ internal sealed class IslandWindow : OverlayWindow
         {
             _lyricsOpen = false;      // the track ended: no lyrics to show
             _pinned = false;
-            if (_isOpen) Animate(OpenWidth, OpenHeight, Radius, openOpacity: 1);
+            if (_isOpen) Animate(OpenWidth, OpenCardHeight, Radius, openOpacity: 1);
         }
         if (_isOpen && Math.Abs(_body.ActualHeight - OpenCardHeight) > 0.5)
             _body.BeginAnimation(HeightProperty, new DoubleAnimation(OpenCardHeight, Motion) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
         _pillNowPlaying.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        _stripEqualizer.Visibility = active && m.Playing ? Visibility.Visible : Visibility.Collapsed;
         _home.SetMedia(m, _media.Artwork);
         UpdatePill();
         ShowCards();
@@ -665,6 +810,53 @@ internal sealed class IslandWindow : OverlayWindow
         return bars;
     }
 
+    // Two small bars showing Claude Code's color. Static: they change only when its state does.
+    private FrameworkElement Eyes()
+    {
+        Border Eye(double right) => new() { Width = 4, Height = 8, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 0, right, 0), Background = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
+        Border left = Eye(3), other = Eye(0);
+        _eyes.Add((left, other));
+        return new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { left, other } };
+    }
+
+    // The strip's frozen equalizer, for the same reason as Bars().
+    private static FrameworkElement Equalizer()
+    {
+        var bars = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        foreach (double h in new[] { 6.0, 10, 4, 8 })
+            bars.Children.Add(new Border { Width = 2, Height = h, Background = EqualizerRed, Margin = new Thickness(2, 0, 0, 0), VerticalAlignment = VerticalAlignment.Bottom });
+        return bars;
+    }
+
+    // One tab: an icon, plus the page's name while it's the current one (ShowCards).
+    private Button Tab(string name, Geometry icon, int page)
+    {
+        var path = new Path { Data = icon, Stroke = TabIdle, StrokeThickness = 2, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
+        var label = new TextBlock { Text = name, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+        var back = new Border
+        {
+            Height = TabHeight, MinWidth = 40, CornerRadius = new CornerRadius(TabHeight / 2), Background = Brushes.Transparent,
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Children =
+                {
+                    new Viewbox { Width = 15, Height = 15, VerticalAlignment = VerticalAlignment.Center, Child = new Canvas { Width = 24, Height = 24, Children = { path } } },
+                    label,
+                },
+            },
+        };
+        var button = new Button { Style = (Style)Application.Current.FindResource("Shell.DockTile"), Height = TabHeight, Content = back };
+        System.Windows.Automation.AutomationProperties.SetName(button, name);
+        button.Click += (_, _) =>
+        {
+            if (page != _page) SetPage(page);
+        };
+        _tabButtons.Add((page, back, path, label));
+        return button;
+    }
+
     // A borderless media button (44×32 target by default) holding a solid glyph scaled to `size`.
     private static Button ControlButton(Path icon, double size, string name, Action click, double width = 44, double height = 32)
     {
@@ -689,8 +881,16 @@ internal sealed class IslandWindow : OverlayWindow
         var now = DateTime.Now;
         _smallTime.Text = now.ToString("HH:mm", CultureInfo.CurrentCulture);
         _bigTime.Text = _smallTime.Text;
+        _stripTime.Text = _smallTime.Text;
+        _stripDate.Text = now.ToString("ddd d MMM", CultureInfo.CurrentCulture);
         string date = now.ToString("dddd d MMMM", CultureInfo.CurrentCulture);
         _date.Text = date.Length > 0 ? char.ToUpper(date[0], CultureInfo.CurrentCulture) + date[1..] : date;
+        // The same tick moves the pill's "Claude N min" on, and notices a job that went quiet (no event for that).
+        if (_claude.Current.State == ClaudeState.Working)
+        {
+            _claude.Refresh();
+            UpdatePill();
+        }
         _clock.Stop();
         _clock.Interval = TimeSpan.FromSeconds(60 - now.Second) - TimeSpan.FromMilliseconds(now.Millisecond) + TimeSpan.FromMilliseconds(20);
         _clock.Start();
@@ -712,7 +912,8 @@ internal sealed class IslandWindow : OverlayWindow
         else Place();
     }
 
-    // The closed pill: what's playing, else the focus timer, else files waiting on the shelf, else the weather, else the time.
+    // The closed pill: what's playing, else the focus timer, else Claude Code, else files waiting on the shelf, else
+    // the weather, else the time. The eyes beside it always show Claude's state.
     private void UpdatePill()
     {
         if (HasTrack)
@@ -720,27 +921,33 @@ internal sealed class IslandWindow : OverlayWindow
             _smallTime.Visibility = _pillInfo.Visibility = Visibility.Collapsed;
             return;
         }
-        var info = _home.Pill ?? _shelf.Pill ?? _weather.Pill;
+        var info = _home.Pill ?? ClaudePill ?? _shelf.Pill ?? _weather.Pill;
         _smallTime.Visibility = info is null ? Visibility.Visible : Visibility.Collapsed;
         _pillInfo.Visibility = info is null ? Visibility.Collapsed : Visibility.Visible;
         if (info is null) return;
         _pillInfo.Children.Clear();
-        _pillInfo.Children.Add(new Viewbox
+        if (info.Icon is not null)
         {
-            Width = 13, Height = 13, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center,
-            Child = new Canvas
+            _pillInfo.Children.Add(new Viewbox
             {
-                Width = 24, Height = 24,
-                Children = { new Path { Data = info.Icon, Stroke = info.Color, StrokeThickness = 2, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round } },
-            },
-        });
-        _pillInfo.Children.Add(new TextBlock { Text = info.Text, FontSize = 12, FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 130, TextTrimming = TextTrimming.CharacterEllipsis });
+                Width = 13, Height = 13, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center,
+                Child = new Canvas
+                {
+                    Width = 24, Height = 24,
+                    Children = { new Path { Data = info.Icon, Stroke = info.Color, StrokeThickness = 2, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round } },
+                },
+            });
+        }
+        _pillInfo.Children.Add(new TextBlock { Text = info.Text, FontSize = 12, FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 112, TextTrimming = TextTrimming.CharacterEllipsis });
     }
 
     protected override void OnClosed(EventArgs e)
     {
         foreach (var page in _pages) page.Dispose();
         _home.Dispose();
+        _claudePage.Dispose();
+        _hotkeys?.Dispose();
+        _claude.Dispose();
         _clock.Stop();
         _closeTimer.Stop();
         _progressTimer.Stop();
